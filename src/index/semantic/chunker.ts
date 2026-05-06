@@ -204,9 +204,21 @@ export async function* walkChunks(
         onSkip(rel, "tooLarge");
         continue;
       }
+      // Re-check size against the same fd we read from so a concurrent
+      // grow can't slip past the maxFileBytes gate (CodeQL js/file-system-race).
       let text: string;
       try {
-        text = await fs.readFile(abs, "utf8");
+        const fh = await fs.open(abs, "r");
+        try {
+          const fdStat = await fh.stat();
+          if (fdStat.size > filters.maxFileBytes) {
+            onSkip(rel, "tooLarge");
+            continue;
+          }
+          text = await fh.readFile("utf8");
+        } finally {
+          await fh.close();
+        }
       } catch {
         onSkip(rel, "readError");
         continue;
